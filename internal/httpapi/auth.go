@@ -347,6 +347,7 @@ func (r SessionPrincipalResolver) Resolve(ctx context.Context, request *http.Req
 		PersonID:            session.PersonID,
 		Active:              true,
 		SessionID:           session.ID,
+		SessionTokenHash:    applicationauth.HashSessionToken(token),
 		SessionEpoch:        session.SessionEpoch,
 		ContextVersion:      session.ContextVersion,
 		ActiveCompanyID:     session.ActiveCompanyID,

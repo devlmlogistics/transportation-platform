@@ -134,6 +134,25 @@ func TestAdminHandlerRejectsUnsupportedIdempotencyKey(t *testing.T) {
 	}
 }
 
+func TestDriverGrantScopeMismatchReachesDenialAuditWithURLTenant(t *testing.T) {
+	companyID, otherCompany := uuid.New(), uuid.New()
+	principal := postgres.Principal{UserAccountID: uuid.New(), PersonID: uuid.New(), Active: true}
+	service := &fakeAdminService{grantPermissionError: admin.ErrForbidden}
+	handler, err := NewAdminHandler(service, fakePrincipalResolver{principal: principal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"person_id":"00000000-0000-0000-0000-000000000001","permission_code":"driver.manage","scope_type":"COMPANY","company_id":"` + otherCompany.String() + `"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/admin/companies/"+companyID.String()+"/permission-grants", bytes.NewBufferString(body))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	got := service.grantPermissionInput
+	if response.Code != http.StatusForbidden || !service.grantPermissionCalled ||
+		!got.CompanyScopeMismatch || got.CompanyID == nil || *got.CompanyID != companyID {
+		t.Fatalf("wrong audited scope or response: status=%d input=%+v", response.Code, got)
+	}
+}
+
 type fakePrincipalResolver struct {
 	principal postgres.Principal
 	err       error
@@ -148,6 +167,8 @@ type fakeAdminService struct {
 	getCompanyCalled      bool
 	assignRoleCalled      bool
 	grantPermissionCalled bool
+	grantPermissionInput  admin.PermissionGrantInput
+	grantPermissionError  error
 }
 
 func (f *fakeAdminService) GetCompany(context.Context, postgres.Principal, uuid.UUID) (postgres.CompanyRecord, error) {
@@ -196,9 +217,10 @@ func (f *fakeAdminService) RevokeRole(context.Context, postgres.Principal, uuid.
 	return nil
 }
 
-func (f *fakeAdminService) GrantPermission(context.Context, postgres.Principal, admin.PermissionGrantInput) error {
+func (f *fakeAdminService) GrantPermission(_ context.Context, _ postgres.Principal, input admin.PermissionGrantInput) error {
 	f.grantPermissionCalled = true
-	return nil
+	f.grantPermissionInput = input
+	return f.grantPermissionError
 }
 
 func (f *fakeAdminService) RevokePermission(context.Context, postgres.Principal, uuid.UUID, uuid.UUID) error {

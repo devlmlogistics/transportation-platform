@@ -72,7 +72,7 @@ compose=(docker compose --env-file .env.demo -p transportation-demo -f compose.d
 "${compose[@]}" up -d --no-deps platform
 ```
 
-[D] Un administrador autorizado debe conceder por separado `driver.manage`, scope COMPANY, a una persona verificada con membresía vigente. Usar el proceso aprobado de permisos/DBA con auditoría, vigencia y aprobación documentadas; no inferir autorización por el rol SUPERVISOR ni insertar grants en la migración/fixture. La delegación del nuevo permiso por la API administrativa general no se amplía automáticamente; si su allowlist no lo contempla, requiere el procedimiento de control de acceso del operador autorizado. Hasta esa concesión la sección devuelve 403 deliberadamente. Los permisos de dispositivos siguen necesitando su propia concesión.
+[V] La concesión de `driver.manage` COMPANY requiere Goose 25 y el flujo auditado de [delegación privada](DRIVER_MANAGEMENT_DELEGATION.md). Hasta esa concesión la sección devuelve 403. Los permisos de dispositivos se gestionan por separado.
 
 [V] No ejecutar fixture, bootstrap, DOWN, eliminación de volumen ni recreación de db. Para revertir la aplicación, recuperar su imagen anterior dejando el esquema aditivo en 24; no ejecutar DOWN con datos de altas. Una restauración de respaldo es un procedimiento DBA separado que puede perder escrituras posteriores.
 

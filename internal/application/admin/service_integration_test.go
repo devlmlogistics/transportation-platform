@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,26 +15,27 @@ import (
 	"transportation-platform/internal/platform/migrations"
 	"transportation-platform/internal/platform/postgres"
 	"transportation-platform/internal/platform/tenancy"
+	"transportation-platform/internal/platform/testdb"
 )
 
-// This suite is intentionally opt-in and uses a database dedicated to the
-// administrative application tests. It never targets lmlogistics.
 func TestAdminServicePostgres16(t *testing.T) {
-	runtimeDSN := os.Getenv("TEST_ADMIN_DATABASE_URL")
-	migratorDSN := os.Getenv("TEST_ADMIN_DATABASE_MIGRATOR_URL")
-	adminDSN := os.Getenv("TEST_ADMIN_DATABASE_ADMIN_URL")
-	if runtimeDSN == "" || migratorDSN == "" || adminDSN == "" {
-		t.Skip("set TEST_ADMIN_DATABASE_URL, TEST_ADMIN_DATABASE_MIGRATOR_URL and TEST_ADMIN_DATABASE_ADMIN_URL for administrative PostgreSQL integration tests")
-	}
-
 	ctx := context.Background()
-	migratorDB, err := migrations.Open(ctx, migratorDSN)
+	harness, err := testdb.Start(ctx, filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := harness.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	migratorDB, err := migrations.Open(ctx, harness.MigratorDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer migratorDB.Close()
 
-	adminDB, err := sql.Open("pgx", adminDSN)
+	adminDB, err := sql.Open("pgx", harness.AdminDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,10 +43,12 @@ func TestAdminServicePostgres16(t *testing.T) {
 	if err := adminDB.PingContext(ctx); err != nil {
 		t.Fatal(err)
 	}
-	prepareAdminSchema(t, ctx, migratorDB, adminDB)
+	if err := migrations.Up(ctx, migratorDB, filepath.Join("..", "..", "..", "db", "migrations")); err != nil {
+		t.Fatalf("migrations up: %v", err)
+	}
 	fixture := seedAdminFixture(t, ctx, adminDB)
 
-	pool, err := pgxpool.New(ctx, runtimeDSN)
+	pool, err := pgxpool.New(ctx, harness.RuntimeDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +139,9 @@ func TestAdminServicePostgres16(t *testing.T) {
 			t.Fatal("expected denied attempt audit")
 		}
 	})
+	t.Run("driver_manage_grant", func(t *testing.T) {
+		testDriverManagementGrant(t, ctx, pool, adminDB, fixture)
+	})
 }
 
 type adminFixture struct {
@@ -146,39 +151,6 @@ type adminFixture struct {
 	PersonBAdmin                uuid.UUID
 	UserAAdmin, UserBAdmin      uuid.UUID
 	CompanyMembershipID         uuid.UUID
-}
-
-func prepareAdminSchema(t *testing.T, ctx context.Context, db, adminDB *sql.DB) {
-	t.Helper()
-	directory, err := filepath.Abs(filepath.Join("..", "..", "..", "db", "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version, versionErr := migrations.Version(ctx, db); versionErr == nil && version > 0 {
-		if _, err := adminDB.ExecContext(ctx, `
-			TRUNCATE TABLE
-				platform.admin_denied_attempt,
-				platform.admin_audit_event,
-				platform.permission_grant,
-				platform.role_assignment,
-				platform.operation_membership,
-				platform.company_membership,
-				platform.driver_profile,
-				platform.user_account,
-				platform.person,
-				platform.company_operation,
-				platform.company
-			CASCADE
-		`); err != nil {
-			t.Fatalf("clear synthetic data: %v", err)
-		}
-		if err := migrations.DownTo(ctx, db, directory, 0); err != nil {
-			t.Fatalf("reset migrations: %v", err)
-		}
-	}
-	if err := migrations.Up(ctx, db, directory); err != nil {
-		t.Fatalf("migrations up: %v", err)
-	}
 }
 
 func seedAdminFixture(t *testing.T, ctx context.Context, db *sql.DB) adminFixture {

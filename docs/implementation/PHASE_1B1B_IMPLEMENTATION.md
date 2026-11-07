@@ -100,9 +100,9 @@ Ejecutados localmente en esta rama:
 | Router administrativo sin autenticación | PASS; `401` incluso con cabeceras de identidad. |
 | Handler con resolver inyectado sólo en test | PASS; resolver fallido devuelve `401`. |
 
-La suite PostgreSQL heredada de Fase 1B.1-A permanece como requisito para el entorno efímero: Goose `up/down/up`, RLS, aislamiento A/B, estados, auditoría, privilegios, reutilización A→B→A y `FORCE ROW LEVEL SECURITY`. Debe ejecutarse con las variables `TEST_DATABASE_URL`, `TEST_DATABASE_MIGRATOR_URL` y `TEST_DATABASE_ADMIN_URL`; sin ellas se omite de forma segura.
+La suite PostgreSQL de Fase 1B.1-A verifica Goose `up/down/up`, RLS, aislamiento A/B, estados, auditoría, privilegios, reutilización A→B→A y `FORCE ROW LEVEL SECURITY` en el harness PostgreSQL 16 efímero.
 
-La suite administrativa real usa una base dedicada y las variables `TEST_ADMIN_DATABASE_URL`, `TEST_ADMIN_DATABASE_MIGRATOR_URL` y `TEST_ADMIN_DATABASE_ADMIN_URL`. Cubre delegación autorizada/no autorizada, aislamiento A/B, memberships, revocación/reasignación, permisos directos, auditoría, cuentas deshabilitadas y operaciones ajenas.
+La suite administrativa usa el mismo harness efímero. Cubre delegación autorizada y denegada, aislamiento A/B, membresías, revocación y reasignación, permisos directos, auditoría, cuentas deshabilitadas y operaciones ajenas. El procedimiento vigente para `driver.manage` figura en [Delegación de driver.manage](DRIVER_MANAGEMENT_DELEGATION.md).
 
 Antes de publicar la rama también se ejecutarán:
 
@@ -110,9 +110,6 @@ Antes de publicar la rama también se ejecutarán:
 go vet ./...
 docker build --tag transportation-platform:phase1b1b .
 
-$env:TEST_ADMIN_DATABASE_URL = 'postgres://tp_runtime@127.0.0.1:15434/transportation_platform_admin?sslmode=disable'
-$env:TEST_ADMIN_DATABASE_MIGRATOR_URL = 'postgres://tp_migrator@127.0.0.1:15434/transportation_platform_admin?sslmode=disable'
-$env:TEST_ADMIN_DATABASE_ADMIN_URL = 'postgres://postgres@127.0.0.1:15434/transportation_platform_admin?sslmode=disable'
 go test ./internal/application/admin -run TestAdminServicePostgres16 -count=1 -v
 ```
 

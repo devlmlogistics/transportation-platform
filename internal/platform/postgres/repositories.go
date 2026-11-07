@@ -53,6 +53,7 @@ type Principal struct {
 	PersonID            uuid.UUID
 	Active              bool
 	SessionID           uuid.UUID
+	SessionTokenHash    []byte `json:"-"`
 	SessionEpoch        int64
 	ContextVersion      int64
 	ActiveCompanyID     *uuid.UUID

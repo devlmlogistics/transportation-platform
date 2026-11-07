@@ -247,7 +247,11 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(w, r, &input); err != nil {
 			return
 		}
-		if !validateCompanyScopedAssignment(w, r, companyID, input.ScopeType, input.CompanyID, input.CompanyOperationID) {
+		if strings.TrimSpace(input.PermissionCode) == "driver.manage" {
+			// Preserve the URL tenant in the denial audit, including when the
+			// client supplies a conflicting company or invalid scope.
+			input.CompanyScopeMismatch = input.CompanyID != nil && *input.CompanyID != companyID
+		} else if !validateCompanyScopedAssignment(w, r, companyID, input.ScopeType, input.CompanyID, input.CompanyOperationID) {
 			return
 		}
 		input.CompanyID = &companyID

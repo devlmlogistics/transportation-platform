@@ -86,13 +86,14 @@ type RoleAssignmentInput struct {
 }
 
 type PermissionGrantInput struct {
-	PersonID           uuid.UUID  `json:"person_id"`
-	PermissionCode     string     `json:"permission_code"`
-	ScopeType          string     `json:"scope_type"`
-	CompanyID          *uuid.UUID `json:"company_id,omitempty"`
-	CompanyOperationID *uuid.UUID `json:"company_operation_id,omitempty"`
-	ValidFrom          time.Time  `json:"valid_from"`
-	ValidUntil         *time.Time `json:"valid_until,omitempty"`
+	CompanyScopeMismatch bool       `json:"-"`
+	PersonID             uuid.UUID  `json:"person_id"`
+	PermissionCode       string     `json:"permission_code"`
+	ScopeType            string     `json:"scope_type"`
+	CompanyID            *uuid.UUID `json:"company_id,omitempty"`
+	CompanyOperationID   *uuid.UUID `json:"company_operation_id,omitempty"`
+	ValidFrom            time.Time  `json:"valid_from"`
+	ValidUntil           *time.Time `json:"valid_until,omitempty"`
 }
 
 type AuditView struct {
@@ -399,6 +400,9 @@ func (s *Service) AssignRole(ctx context.Context, principal postgres.Principal, 
 func (s *Service) GrantPermission(ctx context.Context, principal postgres.Principal, input PermissionGrantInput) error {
 	input.ScopeType = strings.ToUpper(strings.TrimSpace(input.ScopeType))
 	input.PermissionCode = strings.TrimSpace(input.PermissionCode)
+	if input.PermissionCode == driverManagePermission {
+		return s.grantDriverManagement(ctx, principal, input)
+	}
 	if principal.PersonID == input.PersonID {
 		return ErrForbidden
 	}
