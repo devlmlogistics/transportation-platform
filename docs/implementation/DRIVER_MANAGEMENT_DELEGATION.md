@@ -70,7 +70,7 @@ ROLLBACK;
 
 [P] Si existe un COMPANY_ADMIN elegible con login pero carece de passkey, enrolar su propia credencial mediante la ceremonia administrativa existente en la ventana aprobada. Si falta un COMPANY_ADMIN con autoridad, la delegación queda bloqueada. El endpoint actual sólo delega roles empresariales de menor privilegio y el rol GLOBAL_ADMIN por sí solo carece de autoridad COMPANY para esta concesión.
 
-[D] Para ese último caso, diseñar un aprovisionamiento inicial aparte, de un solo uso y con doble aprobación, que valide identidad, consentimiento y membresía de un candidato existente. La operación debe exigir una sesión PLATFORM con step-up y una autorización independiente vinculada a empresa, persona y rol COMPANY_ADMIN, registrar ambas aprobaciones y asignar el rol dentro de una transacción auditada. Su revisión, implementación y ejecución requieren autorización separada.
+[V] Para una empresa sin COMPANY_ADMIN activo, Goose 26 incorpora el [aprovisionamiento inicial con doble aprobación](FIRST_COMPANY_ADMIN.md). La guía de ese flujo reemplaza la secuencia de actualización a Goose 25 cuando se aplica el alta inicial.
 
 ## Canal privado y actualización desde Goose 24
 

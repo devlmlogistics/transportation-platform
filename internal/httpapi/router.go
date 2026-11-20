@@ -85,6 +85,7 @@ func NewRouterWithDependencies(cfg config.Config, logger *slog.Logger, dependenc
 		if err != nil {
 			return nil, err
 		}
+		configured.FirstCompanyAdminEnabled = cfg.FirstCompanyAdminEnabled && cfg.WebAuthnEnabled
 		adminHandler = protectAdministrativeMutations(configured, authSecurity)
 	}
 	// Administrative routes remain closed until both explicit configuration and

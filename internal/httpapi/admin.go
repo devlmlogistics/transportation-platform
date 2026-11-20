@@ -33,13 +33,15 @@ type AdminService interface {
 	AssignRole(context.Context, postgres.Principal, admin.RoleAssignmentInput) error
 	RevokeRole(context.Context, postgres.Principal, uuid.UUID, uuid.UUID) error
 	GrantPermission(context.Context, postgres.Principal, admin.PermissionGrantInput) error
+	ProposeFirstCompanyAdmin(context.Context, postgres.Principal, uuid.UUID, uuid.UUID) (uuid.UUID, error)
 	RevokePermission(context.Context, postgres.Principal, uuid.UUID, uuid.UUID) error
 	ListAudit(context.Context, postgres.Principal, uuid.UUID) ([]admin.AuditView, error)
 }
 
 type AdminHandler struct {
-	Service  AdminService
-	Resolver PrincipalResolver
+	Service                  AdminService
+	Resolver                 PrincipalResolver
+	FirstCompanyAdminEnabled bool
 }
 
 func NewAdminHandler(service AdminService, resolver PrincipalResolver) (*AdminHandler, error) {
@@ -236,6 +238,23 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		serviceErr = h.Service.RevokeRole(r.Context(), principal, companyID, assignmentID)
 		if serviceErr == nil {
 			writeNoContent(w)
+			return
+		}
+	case h.FirstCompanyAdminEnabled && len(parts) == 3 && parts[0] == "companies" && parts[2] == "first-company-admin" && r.Method == http.MethodPost:
+		companyID, ok := parseUUIDOrError(w, r, parts[1])
+		if !ok {
+			return
+		}
+		var input struct {
+			TargetAccountID uuid.UUID `json:"target_account_id"`
+		}
+		if decodeJSON(w, r, &input) != nil {
+			return
+		}
+		var requestID uuid.UUID
+		requestID, serviceErr = h.Service.ProposeFirstCompanyAdmin(r.Context(), principal, companyID, input.TargetAccountID)
+		if serviceErr == nil {
+			writeJSON(w, http.StatusAccepted, map[string]uuid.UUID{"request_id": requestID})
 			return
 		}
 	case len(parts) == 3 && parts[0] == "companies" && parts[2] == "permission-grants" && r.Method == http.MethodPost:

@@ -169,6 +169,7 @@ type fakeAdminService struct {
 	grantPermissionCalled bool
 	grantPermissionInput  admin.PermissionGrantInput
 	grantPermissionError  error
+	firstAdminRequestID   uuid.UUID
 }
 
 func (f *fakeAdminService) GetCompany(context.Context, postgres.Principal, uuid.UUID) (postgres.CompanyRecord, error) {
@@ -225,6 +226,37 @@ func (f *fakeAdminService) GrantPermission(_ context.Context, _ postgres.Princip
 
 func (f *fakeAdminService) RevokePermission(context.Context, postgres.Principal, uuid.UUID, uuid.UUID) error {
 	return nil
+}
+
+func (f *fakeAdminService) ProposeFirstCompanyAdmin(context.Context, postgres.Principal, uuid.UUID, uuid.UUID) (uuid.UUID, error) {
+	if f.firstAdminRequestID != uuid.Nil {
+		return f.firstAdminRequestID, nil
+	}
+	return uuid.Nil, admin.ErrForbidden
+}
+
+func TestFirstCompanyAdminProposalRequiresExplicitEnablement(t *testing.T) {
+	service := &fakeAdminService{firstAdminRequestID: uuid.New()}
+	handler, err := NewAdminHandler(service, fakePrincipalResolver{principal: postgres.Principal{
+		Active: true, UserAccountID: uuid.New(), PersonID: uuid.New(),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/admin/companies/" + uuid.NewString() + "/first-company-admin"
+	body := `{"target_account_id":"` + uuid.NewString() + `"}`
+	for _, enabled := range []bool{false, true} {
+		handler.FirstCompanyAdminEnabled = enabled
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body)))
+		want := http.StatusNotFound
+		if enabled {
+			want = http.StatusAccepted
+		}
+		if response.Code != want {
+			t.Fatalf("enabled=%v status=%d want=%d", enabled, response.Code, want)
+		}
+	}
 }
 
 func (f *fakeAdminService) ListAudit(context.Context, postgres.Principal, uuid.UUID) ([]admin.AuditView, error) {

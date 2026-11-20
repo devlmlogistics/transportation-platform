@@ -142,6 +142,9 @@ func TestAdminServicePostgres16(t *testing.T) {
 	t.Run("driver_manage_grant", func(t *testing.T) {
 		testDriverManagementGrant(t, ctx, pool, adminDB, fixture)
 	})
+	t.Run("first_company_admin_end_to_end", func(t *testing.T) {
+		testFirstCompanyAdmin(t, ctx, pool, adminDB, harness, fixture.CompanyB)
+	})
 }
 
 type adminFixture struct {

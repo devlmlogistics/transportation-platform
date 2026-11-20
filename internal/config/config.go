@@ -11,24 +11,25 @@ import (
 // Config contains runtime configuration. Secret values are intentionally not
 // logged or required during Phase 1A.
 type Config struct {
-	AppEnv              string
-	Port                string
-	ListenHost          string
-	WebDir              string
-	ReadHeaderTimeout   time.Duration
-	ReadTimeout         time.Duration
-	WriteTimeout        time.Duration
-	IdleTimeout         time.Duration
-	ShutdownTimeout     time.Duration
-	AuthOnlineEnabled   bool
-	AdminHTTPEnabled    bool
-	AllowedOrigins      []string
-	AuthCookieSecure    bool
-	WebAuthnEnabled     bool
-	WebAuthnRPID        string
-	WebAuthnDisplayName string
-	WebAuthnOrigins     []string
-	Database            DatabaseConfig
+	AppEnv                   string
+	Port                     string
+	ListenHost               string
+	WebDir                   string
+	ReadHeaderTimeout        time.Duration
+	ReadTimeout              time.Duration
+	WriteTimeout             time.Duration
+	IdleTimeout              time.Duration
+	ShutdownTimeout          time.Duration
+	AuthOnlineEnabled        bool
+	AdminHTTPEnabled         bool
+	FirstCompanyAdminEnabled bool
+	AllowedOrigins           []string
+	AuthCookieSecure         bool
+	WebAuthnEnabled          bool
+	WebAuthnRPID             string
+	WebAuthnDisplayName      string
+	WebAuthnOrigins          []string
+	Database                 DatabaseConfig
 }
 
 type DatabaseConfig struct {
@@ -70,19 +71,20 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	config := Config{
-		AppEnv:              appEnv,
-		Port:                strconv.Itoa(port),
-		ListenHost:          valueOrDefault(getenv("LISTEN_HOST"), "0.0.0.0"),
-		WebDir:              valueOrDefault(getenv("WEB_DIR"), "web/dist"),
-		AuthOnlineEnabled:   parseBool(getenv("AUTH_ONLINE_ENABLED")),
-		AdminHTTPEnabled:    parseBool(getenv("ADMIN_HTTP_ENABLED")),
-		AllowedOrigins:      splitOrigins(getenv("AUTH_ALLOWED_ORIGINS")),
-		AuthCookieSecure:    parseBool(getenv("AUTH_COOKIE_SECURE")) || appEnv == "production",
-		WebAuthnEnabled:     parseBool(getenv("WEBAUTHN_ENABLED")),
-		WebAuthnRPID:        strings.TrimSpace(getenv("WEBAUTHN_RP_ID")),
-		WebAuthnDisplayName: valueOrDefault(getenv("WEBAUTHN_RP_DISPLAY_NAME"), "Transportation Platform"),
-		WebAuthnOrigins:     splitOrigins(getenv("WEBAUTHN_ORIGINS")),
-		Database:            databaseConfig(getenv),
+		AppEnv:                   appEnv,
+		Port:                     strconv.Itoa(port),
+		ListenHost:               valueOrDefault(getenv("LISTEN_HOST"), "0.0.0.0"),
+		WebDir:                   valueOrDefault(getenv("WEB_DIR"), "web/dist"),
+		AuthOnlineEnabled:        parseBool(getenv("AUTH_ONLINE_ENABLED")),
+		AdminHTTPEnabled:         parseBool(getenv("ADMIN_HTTP_ENABLED")),
+		FirstCompanyAdminEnabled: parseBool(getenv("FIRST_COMPANY_ADMIN_ENABLED")),
+		AllowedOrigins:           splitOrigins(getenv("AUTH_ALLOWED_ORIGINS")),
+		AuthCookieSecure:         parseBool(getenv("AUTH_COOKIE_SECURE")) || appEnv == "production",
+		WebAuthnEnabled:          parseBool(getenv("WEBAUTHN_ENABLED")),
+		WebAuthnRPID:             strings.TrimSpace(getenv("WEBAUTHN_RP_ID")),
+		WebAuthnDisplayName:      valueOrDefault(getenv("WEBAUTHN_RP_DISPLAY_NAME"), "Transportation Platform"),
+		WebAuthnOrigins:          splitOrigins(getenv("WEBAUTHN_ORIGINS")),
+		Database:                 databaseConfig(getenv),
 	}
 	for _, origin := range config.AllowedOrigins {
 		if !isLocalOrigin(origin) {
@@ -108,6 +110,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if config.AdminHTTPEnabled && !config.AuthOnlineEnabled {
 		return Config{}, fmt.Errorf("ADMIN_HTTP_ENABLED requires AUTH_ONLINE_ENABLED")
+	}
+	if config.FirstCompanyAdminEnabled && (!config.AdminHTTPEnabled || !config.WebAuthnEnabled) {
+		return Config{}, fmt.Errorf("FIRST_COMPANY_ADMIN_ENABLED requires administrative HTTP and WebAuthn")
 	}
 	if config.AuthOnlineEnabled {
 		if config.Database.Host == "" || config.Database.Port == "" || config.Database.Name == "" {
