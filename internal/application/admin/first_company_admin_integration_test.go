@@ -45,7 +45,7 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 		credential           []byte
 		key                  *ecdsa.PrivateKey
 	}
-	seed := func(identifier string, withPasskey bool) identity {
+	newIdentity := func(identifier string) identity {
 		t.Helper()
 		i := identity{person: uuid.New(), account: uuid.New(), identifier: identifier, password: uuid.NewString(), credential: uuidBytes()}
 		var err error
@@ -53,6 +53,11 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 		if err != nil {
 			t.Fatal(err)
 		}
+		return i
+	}
+	seed := func(identifier string, withPasskey bool) identity {
+		t.Helper()
+		i := newIdentity(identifier)
 		publicKey, err := webauthncbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: i.key.X.FillBytes(make([]byte, 32)), -3: i.key.Y.FillBytes(make([]byte, 32))})
 		if err != nil {
 			t.Fatal(err)
@@ -72,16 +77,14 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 		}
 		return i
 	}
-	platformAdmin := seed("initial-proposer@example.test", true)
-	candidate := seed("initial-operator@example.test", false)
-	var candidateCredentials int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM platform.authenticator_credential WHERE user_account_id=$1`, candidate.account).Scan(&candidateCredentials); err != nil || candidateCredentials != 0 {
-		t.Fatalf("candidate must register its first passkey through WebAuthn: count=%d err=%v", candidateCredentials, err)
-	}
+	platformAdmin := newIdentity("initial-proposer@example.test")
+	exec(`INSERT INTO platform.person(id,legal_name) VALUES($1,$2)`, platformAdmin.person, platformAdmin.identifier)
+	exec(`INSERT INTO platform.user_account(id,person_id,status) VALUES($1,$2,'ACTIVE')`, platformAdmin.account, platformAdmin.person)
+	candidate := newIdentity("initial-operator@example.test")
 	supervisor := seed("initial-supervisor@example.test", true)
 	exec(`INSERT INTO platform.role_assignment(id,person_id,role_code,scope_type)
 		VALUES($1,$2,'GLOBAL_ADMIN','PLATFORM')`, uuid.New(), platformAdmin.person)
-	for _, i := range []identity{candidate, supervisor} {
+	for _, i := range []identity{supervisor} {
 		exec(`INSERT INTO platform.company_membership(id,company_id,person_id,status) VALUES($1,$2,$3,'ACTIVE')`, uuid.New(), company, i.person)
 	}
 	operation := uuid.New()
@@ -91,6 +94,39 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 		VALUES($1,$2,$3,$4)`, uuid.New(), company, operation, supervisor.person)
 	exec(`INSERT INTO platform.role_assignment(id,person_id,role_code,scope_type,company_id,company_operation_id)
 		VALUES($1,$2,'SUPERVISOR','OPERATION',$3,$4)`, uuid.New(), supervisor.person, company, operation)
+	// Existing drivers are synthetic fixtures, not created by the recovery
+	// scenario. Compare their complete relevant rows after the entire flow.
+	existingDrivers := []identity{seed("existing-driver-one@example.test", false), seed("existing-driver-two@example.test", false)}
+	for _, existing := range existingDrivers {
+		exec(`INSERT INTO platform.driver_profile(id,person_id) VALUES($1,$2)`, uuid.New(), existing.person)
+		exec(`INSERT INTO platform.company_membership(id,company_id,person_id,status) VALUES($1,$2,$3,'ACTIVE')`, uuid.New(), company, existing.person)
+		exec(`INSERT INTO platform.operation_membership(id,company_id,company_operation_id,person_id,status) VALUES($1,$2,$3,$4,'ACTIVE')`, uuid.New(), company, operation, existing.person)
+		exec(`INSERT INTO platform.role_assignment(id,person_id,role_code,scope_type,company_id,company_operation_id) VALUES($1,$2,'DRIVER','OPERATION',$3,$4)`, uuid.New(), existing.person, company, operation)
+	}
+	driverSnapshot := func(person uuid.UUID) string {
+		t.Helper()
+		var snapshot string
+		err := db.QueryRowContext(ctx, `SELECT jsonb_build_object(
+			'person',to_jsonb(p),'account',to_jsonb(u),'profile',to_jsonb(dp),
+			'company_membership',to_jsonb(cm),'operation_membership',to_jsonb(om),
+			'role_assignment',to_jsonb(ra),'login_identifier',to_jsonb(li),'password_credential',to_jsonb(pc))::text
+			FROM platform.person p JOIN platform.user_account u ON u.person_id=p.id
+			JOIN platform.driver_profile dp ON dp.person_id=p.id
+			JOIN platform.company_membership cm ON cm.person_id=p.id AND cm.company_id=$2
+			JOIN platform.operation_membership om ON om.person_id=p.id AND om.company_operation_id=$3
+			JOIN platform.role_assignment ra ON ra.person_id=p.id AND ra.role_code='DRIVER'
+			JOIN platform.login_identifier li ON li.user_account_id=u.id
+			JOIN platform.password_credential pc ON pc.user_account_id=u.id AND pc.purpose='LOGIN'
+			WHERE p.id=$1`, person, company, operation).Scan(&snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	beforeDrivers := make(map[uuid.UUID]string, len(existingDrivers))
+	for _, existing := range existingDrivers {
+		beforeDrivers[existing.person] = driverSnapshot(existing.person)
+	}
 
 	openPool := func(dsn string) *pgxpool.Pool {
 		t.Helper()
@@ -141,11 +177,6 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 		return postgres.Principal{UserAccountID: session.UserAccountID, PersonID: session.PersonID, Active: true,
 			SessionID: session.ID, SessionTokenHash: auth.HashSessionToken(login.Token)}
 	}
-	service := NewService(runtime)
-	proposer := stepUp(platformAdmin, login(platformAdmin))
-	if _, err := service.ProposeFirstCompanyAdmin(ctx, proposer, company, candidate.account); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("candidate without passkey was eligible: %v", err)
-	}
 	register := func(i identity, token []byte, session auth.AuthenticatedSession, deviceRequest *uuid.UUID) {
 		t.Helper()
 		challenge, options, err := web.BeginRegistration(ctx, token, session, "synthetic passkey", deviceRequest)
@@ -168,6 +199,104 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 		if err := finish(); err == nil {
 			t.Fatal("registration challenge replay succeeded")
 		}
+	}
+	// Start with the existing GLOBAL_ADMIN identity and no credential. The two
+	// operator logins and temporary function grants are confined to this test's
+	// verified disposable PostgreSQL instance.
+	ownerName := "tp_recovery_owner_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	recoveryReviewerName := "tp_recovery_review_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	recoveryApp := "tp_recovery_app_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	candidateApp := "tp_candidate_app_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	for _, name := range []string{ownerName, recoveryReviewerName, recoveryApp, candidateApp} {
+		exec(fmt.Sprintf("CREATE ROLE %s LOGIN NOINHERIT VALID UNTIL '%s'", name, time.Now().UTC().Add(15*time.Minute).Format(time.RFC3339)))
+		exec("GRANT USAGE ON SCHEMA platform TO " + name)
+	}
+	exec("GRANT EXECUTE ON FUNCTION platform.propose_admin_recovery(uuid,uuid,uuid,text,bytea,text,integer) TO " + ownerName)
+	exec("GRANT EXECUTE ON FUNCTION platform.confirm_admin_recovery(uuid,uuid,uuid,text) TO " + recoveryReviewerName)
+	exec(`GRANT EXECUTE ON FUNCTION platform.consume_admin_recovery(bytea,text,jsonb,uuid) TO ` + recoveryApp)
+	exec(`GRANT EXECUTE ON FUNCTION platform.propose_company_candidate(bytea,uuid,uuid,uuid,uuid,text,text,bytea,integer) TO ` + candidateApp)
+	exec(`GRANT EXECUTE ON FUNCTION platform.consume_company_candidate(bytea,text,jsonb,uuid,uuid,uuid) TO ` + candidateApp)
+	operatorPool := func(name string) *pgxpool.Pool {
+		t.Helper()
+		cfg, err := pgxpool.ParseConfig(harness.RuntimeDSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConnConfig.User = name
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		return pool
+	}
+	if err := repository.SetRecoveryPools(operatorPool(recoveryApp), operatorPool(candidateApp)); err != nil {
+		t.Fatal(err)
+	}
+	ownerPool, recoveryReviewerPool := operatorPool(ownerName), operatorPool(recoveryReviewerName)
+	recoveryToken := make([]byte, 32)
+	if _, err := rand.Read(recoveryToken); err != nil {
+		t.Fatal(err)
+	}
+	recoveryRequest := uuid.New()
+	var proposed *uuid.UUID
+	if err := ownerPool.QueryRow(ctx, `SELECT platform.propose_admin_recovery($1,$2,$3,$4,$5,$6,$7)`, recoveryRequest, platformAdmin.person, platformAdmin.account, platformAdmin.identifier, auth.HashSessionToken(recoveryToken), "SYNTHETIC-RECOVERY", 600).Scan(&proposed); err != nil || proposed == nil || *proposed != recoveryRequest {
+		t.Fatalf("propose recovery: id=%v err=%v", proposed, err)
+	}
+	var approved bool
+	if err := recoveryReviewerPool.QueryRow(ctx, `SELECT platform.confirm_admin_recovery($1,$2,$3,$4)`, recoveryRequest, platformAdmin.person, platformAdmin.account, "SYNTHETIC-RECOVERY").Scan(&approved); err != nil || !approved {
+		t.Fatalf("approve recovery: approved=%v err=%v", approved, err)
+	}
+	recovery, err := auth.NewAdminRecoveryService(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountID, personID, err := recovery.Consume(ctx, recoveryToken, platformAdmin.password)
+	if err != nil || accountID != platformAdmin.account || personID != platformAdmin.person {
+		t.Fatalf("consume recovery: account=%v person=%v err=%v", accountID, personID, err)
+	}
+	if _, _, err := recovery.Consume(ctx, recoveryToken, platformAdmin.password); err == nil {
+		t.Fatal("recovery token replay succeeded")
+	}
+	adminLogin := login(platformAdmin)
+	adminSession, err := online.ResolveSession(ctx, adminLogin.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := online.RecoverySessionAllowed(ctx, adminLogin.Token); err != nil || allowed {
+		t.Fatalf("password-only recovery allowed=%v err=%v", allowed, err)
+	}
+	register(platformAdmin, adminLogin.Token, adminSession, nil)
+	if allowed, err := online.RecoverySessionAllowed(ctx, adminLogin.Token); err != nil || allowed {
+		t.Fatalf("registration without step-up allowed=%v err=%v", allowed, err)
+	}
+	proposer := stepUp(platformAdmin, adminLogin)
+	if allowed, err := online.RecoverySessionAllowed(ctx, adminLogin.Token); err != nil || !allowed {
+		t.Fatalf("recovered step-up allowed=%v err=%v", allowed, err)
+	}
+	adminSession, err = online.ResolveSession(ctx, adminLogin.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := auth.NewCompanyCandidateService(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuedCandidate, err := candidates.Issue(ctx, adminLogin.Token, adminSession, company, candidate.identifier, "Synthetic Candidate", 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate.account, candidate.person, err = candidates.Consume(ctx, issuedCandidate.Token, candidate.password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var candidateCredentials, candidateRoles int
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM platform.authenticator_credential WHERE user_account_id=$1),(SELECT count(*) FROM platform.role_assignment WHERE person_id=$2)`, candidate.account, candidate.person).Scan(&candidateCredentials, &candidateRoles); err != nil || candidateCredentials != 0 || candidateRoles != 0 {
+		t.Fatalf("candidate credentials=%d roles=%d err=%v", candidateCredentials, candidateRoles, err)
+	}
+	service := NewService(runtime)
+	if _, err := service.ProposeFirstCompanyAdmin(ctx, proposer, company, candidate.account); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("candidate without passkey was eligible: %v", err)
 	}
 	candidateLogin := login(candidate)
 	candidateSession, err := online.ResolveSession(ctx, candidateLogin.Token)
@@ -568,6 +697,11 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 	exec("ALTER ROLE " + reviewerName + " VALID UNTIL '2000-01-01 00:00:00+00'")
 	if _, err := confirm(requestID, company, candidate.account); err == nil {
 		t.Fatal("expired reviewer could still use an open connection")
+	}
+	for _, existing := range existingDrivers {
+		if after := driverSnapshot(existing.person); after != beforeDrivers[existing.person] {
+			t.Fatalf("existing driver %s changed during recovery and delegation", existing.person)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"transportation-platform/internal/config"
@@ -98,4 +99,22 @@ func openPool(ctx context.Context, database config.DatabaseConfig, user, passwor
 		return nil, err
 	}
 	return pool, nil
+}
+
+// OpenRecoveryPools opens only dedicated temporary identities; SQL enforces their
+// actual role attributes and expiration on every sensitive call.
+func OpenRecoveryPools(ctx context.Context, database config.DatabaseConfig) (*pgxpool.Pool, *pgxpool.Pool, error) {
+	if !regexp.MustCompile(`^tp_recovery_app_[a-f0-9]{16}$`).MatchString(database.RecoveryUser) || !regexp.MustCompile(`^tp_candidate_app_[a-f0-9]{16}$`).MatchString(database.CandidateUser) || database.RecoveryPassword == "" || database.CandidatePassword == "" {
+		return nil, nil, errors.New("invalid temporary pool credentials")
+	}
+	recovery, err := openPool(ctx, database, database.RecoveryUser, database.RecoveryPassword)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open recovery pool: %w", err)
+	}
+	candidate, err := openPool(ctx, database, database.CandidateUser, database.CandidatePassword)
+	if err != nil {
+		recovery.Close()
+		return nil, nil, fmt.Errorf("open candidate pool: %w", err)
+	}
+	return recovery, candidate, nil
 }

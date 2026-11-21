@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type Config struct {
 	AuthOnlineEnabled        bool
 	AdminHTTPEnabled         bool
 	FirstCompanyAdminEnabled bool
+	AdminRecoveryEnabled     bool
 	AllowedOrigins           []string
 	AuthCookieSecure         bool
 	WebAuthnEnabled          bool
@@ -45,6 +47,10 @@ type DatabaseConfig struct {
 	AuthPassword       string
 	DriverAuthUser     string
 	DriverAuthPassword string
+	RecoveryUser       string
+	RecoveryPassword   string
+	CandidateUser      string
+	CandidatePassword  string
 	BootstrapUser      string
 	BootstrapPassword  string
 }
@@ -78,6 +84,7 @@ func Load(getenv func(string) string) (Config, error) {
 		AuthOnlineEnabled:        parseBool(getenv("AUTH_ONLINE_ENABLED")),
 		AdminHTTPEnabled:         parseBool(getenv("ADMIN_HTTP_ENABLED")),
 		FirstCompanyAdminEnabled: parseBool(getenv("FIRST_COMPANY_ADMIN_ENABLED")),
+		AdminRecoveryEnabled:     parseBool(getenv("ADMIN_RECOVERY_ENABLED")),
 		AllowedOrigins:           splitOrigins(getenv("AUTH_ALLOWED_ORIGINS")),
 		AuthCookieSecure:         parseBool(getenv("AUTH_COOKIE_SECURE")) || appEnv == "production",
 		WebAuthnEnabled:          parseBool(getenv("WEBAUTHN_ENABLED")),
@@ -113,6 +120,14 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if config.FirstCompanyAdminEnabled && (!config.AdminHTTPEnabled || !config.WebAuthnEnabled) {
 		return Config{}, fmt.Errorf("FIRST_COMPANY_ADMIN_ENABLED requires administrative HTTP and WebAuthn")
+	}
+	if config.AdminRecoveryEnabled && (!config.AdminHTTPEnabled || !config.WebAuthnEnabled || !config.AuthOnlineEnabled) {
+		return Config{}, fmt.Errorf("ADMIN_RECOVERY_ENABLED requires online authentication, administrative HTTP and WebAuthn")
+	}
+	if config.AdminRecoveryEnabled {
+		if !regexp.MustCompile(`^tp_recovery_app_[a-f0-9]{16}$`).MatchString(config.Database.RecoveryUser) || !regexp.MustCompile(`^tp_candidate_app_[a-f0-9]{16}$`).MatchString(config.Database.CandidateUser) || config.Database.RecoveryPassword == "" || config.Database.CandidatePassword == "" {
+			return Config{}, fmt.Errorf("administrative recovery requires dedicated temporary database identities")
+		}
 	}
 	if config.AuthOnlineEnabled {
 		if config.Database.Host == "" || config.Database.Port == "" || config.Database.Name == "" {
@@ -162,6 +177,10 @@ func databaseConfig(getenv func(string) string) DatabaseConfig {
 		AuthPassword:       getenv("DATABASE_AUTH_PASSWORD"),
 		DriverAuthUser:     valueOrDefault(getenv("DATABASE_DRIVER_AUTH_USER"), "tp_driver_auth_runtime"),
 		DriverAuthPassword: getenv("DATABASE_DRIVER_AUTH_PASSWORD"),
+		RecoveryUser:       strings.TrimSpace(getenv("DATABASE_RECOVERY_USER")),
+		RecoveryPassword:   getenv("DATABASE_RECOVERY_PASSWORD"),
+		CandidateUser:      strings.TrimSpace(getenv("DATABASE_CANDIDATE_USER")),
+		CandidatePassword:  getenv("DATABASE_CANDIDATE_PASSWORD"),
 		BootstrapUser:      valueOrDefault(getenv("DATABASE_BOOTSTRAP_USER"), "tp_bootstrap_runtime"),
 		BootstrapPassword:  getenv("DATABASE_BOOTSTRAP_PASSWORD"),
 	}

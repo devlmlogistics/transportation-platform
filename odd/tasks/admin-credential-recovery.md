@@ -1,0 +1,39 @@
+# Administrative credential recovery and candidate
+
+Branch `feature/testing-client-demo`. Isolated PostgreSQL16 only. Preserve identities and apply new migrations after 26.
+
+## Specs
+
+- S1. "Habilitar de forma segura las credenciales del GLOBAL_ADMIN existente, conservando su identidad y rol."
+- S2. "Crear una cuenta administrativa independiente para Manual Acme Logistics, candidata a COMPANY_ADMIN, inicialmente sin privilegios administrativos."
+- S3. "procedimiento seguro, auditable y de ejecución controlada" and "Validar en PostgreSQL local aislado el ciclo completo hasta la asignación inicial de COMPANY_ADMIN y la delegación de driver.manage al supervisor."
+- S4. "No modificar los conductores existentes", "No repetir el bootstrap", "No establecer contraseñas predeterminadas", "No modificar migraciones publicadas", "No debilitar RLS ni omitir WebAuthn", "No intervenir Ubuntu ni PostgreSQL DEV persistente", "No realizar merge a main".
+- S5. "Documentar los comandos exactos para resolver este escenario posteriormente en Ubuntu."
+- S6. "El responsable de plataforma verifica la identidad del titular y autoriza la solicitud de recuperación." "Un operador DBA independiente verifica la solicitud y confirma su ejecución mediante una identidad separada y privilegios temporales limitados."
+- S7. "Permita al titular establecer su propia contraseña." "Exija registrar una passkey WebAuthn." "No permita operaciones administrativas sensibles hasta completar WebAuthn y step-up." "Rechace reutilización, expiración y concurrencia."
+- S8. "Utilizar migraciones nuevas si corresponde, comenzando desde Goose 27, sin modificar las ya publicadas." "Ejecutar pruebas completas Go, React, PostgreSQL y Docker Compose ARM64."
+
+## Tasks
+
+- T1 S1-S2 investigation, delegated read-only, complete. Existing bootstrap and invitation cannot attach identity without existing login. Recovery lacks operational flow.
+- T2 S1-S4 implementation, locally tested. Recovery and candidate function grants remain closed until the controlled deployment and independent review.
+- T3 S3-S4 end-to-end isolated integration and adapted ARM64 Compose verification passed; independent security review is coordinated by the parent.
+- T4 S5 safe Ubuntu procedure documented; the actual deployment is not authorized or verified.
+
+## Log
+
+- L7. PostgreSQL16 test of existing synthetic data Goose24->28 passed after a package-level initial failure with truncated diagnostics. Independent verifier confirmed role separation, expiry with existing connection, replay/concurrency and found backup ordering defect; runbook now requires all writers isolated before backup and through migration, and verifier accepted that correction. Final ARM64 Compose1776 passed with Goose28. Earlier parallel Go run timed out starting the harness while ARM64 images were built; sequential Go1.25 suite, vet and build passed, and Go/React checks after dedicated pools also passed per worker. Real Ubuntu/SCRAM and browser remain unverified. Engram mirror pending.
+
+- L7 2026-11-20. Shared temporary grants were unsafe if cleanup was interrupted. Replaced application recovery/candidate paths with two dedicated temporary login pools. SQL checks direct session_user, role attributes, membership and finite expiry before and after sensitive work; ordinary roles remain ungranted. The isolated test first reproduced an accidental ordinary-role grant (RED); after the change, direct role, open-connection expiry, expiry during a blocked recovery and complete synthetic flow were exercised. Full go test ./... passed after updating the end-to-end fixture; go vet, Go build, frontend typecheck, 49 frontend tests, frontend build, Compose config and Docker image build passed. Independent security verification remains parent-coordinated and pending; do not deploy before it. Engram mirror remains pending (`unknown_project`). No DEV/Ubuntu, commit or push.
+
+- L6 2026-11-20. Added isolated PostgreSQL coverage for sessionless, incomplete and mismatched session proofs; one-time candidate concurrency and expiry; and two preexisting synthetic drivers whose identity, credentials, memberships and role rows remain unchanged throughout the end-to-end flow. The final `go test ./... -count=1` passed, as did `go vet ./...`, the Go build, React typecheck, 49 frontend tests and React build. The runbook is `docs/implementation/ADMIN_CREDENTIAL_RECOVERY.md`; runtime grants remain closed by default. The canonical `scripts/demo/test-e2e.sh` still expects Goose 26 and is outside the authorized edit surfaces; an otherwise equivalent temporary ARM64 script expecting 28 passed. Its uniquely named Compose project's containers, network and volume were confirmed removed. Parent coordinates independent review and Engram; mirror pending.
+
+- L5 2026-11-20. The independent reviewer identified a production sessionless-principal bypass in `WithAuthorizedTenantTx`. An isolated PostgreSQL regression reproduced it: the callback ran with an allowed decision (RED). Removed the exemption and added a fail-closed regression (GREEN). Existing administrative integration fixtures now create synthetic database sessions exclusively inside the disposable harness. The full `go test ./... -count=1` passed after that correction; candidate expiry/concurrency coverage and the final suite are being checked. The Ubuntu runbook records migration-before-binary ordering, independent human control and explicitly closed grants pending review. Engram mirror remains pending (`unknown_project`). No Ubuntu or persistent database was touched.
+
+- L4. Delegated implementation stopped by usage limit before completing integration or security verification. Local uncommitted changes include Goose27/28, recovery and candidate services, HTTP guards, repository changes and integration tests. None is approved for deployment. React typecheck, 49 tests and build passed before these changes. Complete full PostgreSQL/Go/React/ARM64 Compose checks and independent security verification before publication. No persistent DB or Ubuntu was touched.
+- L4 2026-11-20. The existing `TestAdminServicePostgres16/first_company_admin_end_to_end` passed against its own PostgreSQL 16 harness (22.960s package); it seeds the platform administrator's password and passkey directly, so it does not prove recovery. The recovery application service has no configured store, SQL implementation, HTTP route, or privilege grant yet and is not operational. Its focused tests first failed to compile because the recovery service and error did not exist (RED); after implementation, `go test ./internal/application/auth -run '^TestAdminRecovery' -count=1` passed (GREEN, package 3.005s). `go test ./internal/application/auth -count=1` passed (3.489s), and `go vet ./internal/application/auth` passed. The fake store exercises the application contract only; it does not prove expiry, database atomicity, dual control, or security of an actual recovery. Engram mirror remains pending. The user will coordinate the independent verification.
+
+- L3 2026-11-20. User authorized platform owner as identity verifier and independent DBA as approver, with separate temporary least-privilege identity. Verify person and account UUID, current GLOBAL_ADMIN role, absence of credentials, inventory and authorization reference. Demo identities are synthetic. Use one-time expiring authorization and holder-chosen password. Reopened T2-T4.
+
+- L1 2026-11-20. User confirmed GLOBAL_ADMIN without login, password or passkey, existing supervisor, two drivers, no COMPANY_ADMIN. Requests preserving the global identity, a separate unprivileged candidate and complete synthetic validation. No Ubuntu or persistent DB access.
+- L2. Engram rejected `transportation-platform` with `unknown_project`; mirror pending. CodeGraph index unavailable; mapping used source inspection. Existing branch32cfc7d, `.gitignore` modified and `.atl/` untracked before work.

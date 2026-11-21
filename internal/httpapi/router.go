@@ -18,6 +18,9 @@ type RouterDependencies struct {
 	WebAuthn          WebAuthnHTTPService
 	DriverInvitations DriverInvitationHTTPService
 	DriverManagement  DriverManagementHTTPService
+	Recovery          adminRecoveryConsumer
+	RecoveryLimiter   adminRecoveryLimiter
+	Candidate         companyCandidateHTTPService
 }
 
 func NewRouterWithDependencies(cfg config.Config, logger *slog.Logger, dependencies RouterDependencies) (http.Handler, error) {
@@ -41,6 +44,17 @@ func NewRouterWithDependencies(cfg config.Config, logger *slog.Logger, dependenc
 		authSecurity = configured
 	}
 	mux.Handle("/api/v1/auth/", authHandler)
+	if cfg.AdminRecoveryEnabled {
+		if !cfg.AuthOnlineEnabled || !cfg.AdminHTTPEnabled || !cfg.WebAuthnEnabled || authSecurity == nil || dependencies.Recovery == nil || dependencies.RecoveryLimiter == nil || dependencies.Candidate == nil {
+			return nil, errInvalidRouter("administrative recovery requires authentication, WebAuthn, a recovery service and rate limiter")
+		}
+		if _, ok := dependencies.Auth.(adminRecoverySessionGate); !ok {
+			return nil, errInvalidRouter("administrative recovery requires the recovered session gate")
+		}
+		mux.Handle("/api/v1/auth/admin-recovery/consume", adminRecoveryHandler{security: authSecurity, recovery: dependencies.Recovery, limiter: dependencies.RecoveryLimiter})
+		mux.Handle("/api/v1/auth/company-candidates/consume", companyCandidateHandler{security: authSecurity, service: dependencies.Candidate, limiter: dependencies.RecoveryLimiter})
+		mux.Handle("/api/v1/admin/company-candidates/invitations", companyCandidateHandler{security: authSecurity, service: dependencies.Candidate, limiter: dependencies.RecoveryLimiter, issue: true})
+	}
 	if cfg.AuthOnlineEnabled && dependencies.DriverManagement != nil && authSecurity != nil {
 		mux.Handle("/api/v1/supervisor/drivers", DriverManagementHandler{Service: dependencies.DriverManagement, Security: authSecurity})
 	} else {
@@ -96,7 +110,13 @@ func NewRouterWithDependencies(cfg config.Config, logger *slog.Logger, dependenc
 	})))
 	mux.Handle("/", staticFiles(cfg.WebDir))
 
-	return withRecovery(withRequestID(withLogging(mux, logger))), nil
+	var handler http.Handler = mux
+	if cfg.AuthOnlineEnabled {
+		if gate, ok := dependencies.Auth.(adminRecoverySessionGate); ok {
+			handler = withAdminRecoveryGuard(handler, gate)
+		}
+	}
+	return withRecovery(withRequestID(withLogging(handler, logger))), nil
 }
 
 type routerError string

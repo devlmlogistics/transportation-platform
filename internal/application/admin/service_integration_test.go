@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -59,8 +60,22 @@ func TestAdminServicePostgres16(t *testing.T) {
 
 	service := NewService(pool)
 	service.Clock = func() time.Time { return time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC) }
-	principalA := postgres.Principal{UserAccountID: fixture.UserAAdmin, PersonID: fixture.PersonAAdmin, Active: true}
-	principalB := postgres.Principal{UserAccountID: fixture.UserBAdmin, PersonID: fixture.PersonBAdmin, Active: true}
+	// Synthetic sessions are created only in this isolated test database; the
+	// production authorization boundary always requires a real session proof.
+	newPrincipal := func(account, person uuid.UUID) postgres.Principal {
+		t.Helper()
+		id := uuid.New()
+		hash := sha256.Sum256([]byte(uuid.NewString()))
+		if _, err := adminDB.ExecContext(ctx, `INSERT INTO platform.auth_session
+			(id,user_account_id,token_hash,idle_expires_at,absolute_expires_at,session_epoch)
+			SELECT $1,id,$2,now()+interval '30 minutes',now()+interval '1 hour',session_epoch
+			FROM platform.user_account WHERE id=$3`, id, hash[:], account); err != nil {
+			t.Fatal(err)
+		}
+		return postgres.Principal{UserAccountID: account, PersonID: person, Active: true, SessionID: id, SessionTokenHash: hash[:]}
+	}
+	principalA := newPrincipal(fixture.UserAAdmin, fixture.PersonAAdmin)
+	principalB := newPrincipal(fixture.UserBAdmin, fixture.PersonBAdmin)
 
 	t.Run("delegation_policy", func(t *testing.T) {
 		if err := service.AssignRole(ctx, principalA, RoleAssignmentInput{PersonID: fixture.PersonATarget, RoleCode: "ADMIN_OPERATOR", ScopeType: "COMPANY", CompanyID: &fixture.CompanyA}); err != nil {

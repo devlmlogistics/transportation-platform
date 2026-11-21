@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"transportation-platform/internal/platform/tenancy"
@@ -90,6 +91,22 @@ func WithAuthorizedTenantTx(
 	if err := setLocalContext(ctx, tx, access); err != nil {
 		return AuthorizationDecision{}, err
 	}
+	checkRecovery := func() (bool, error) {
+		principal := request.Principal
+		if principal.SessionID == uuid.Nil || len(principal.SessionTokenHash) != 32 {
+			return false, nil
+		}
+		var allowed bool
+		err := tx.QueryRow(ctx, `SELECT platform.admin_recovery_authorize($1,$2,$3,$4)`, principal.SessionTokenHash, principal.SessionID, principal.UserAccountID, principal.PersonID).Scan(&allowed)
+		return allowed, err
+	}
+	allowed, err := checkRecovery()
+	if err != nil {
+		return AuthorizationDecision{}, err
+	}
+	if !allowed {
+		return AuthorizationDecision{ReasonCode: "step_up_required"}, nil
+	}
 	decision, err := (AuthorizationRepository{}).Authorize(ctx, tx, request)
 	if err != nil {
 		return AuthorizationDecision{}, err
@@ -99,6 +116,13 @@ func WithAuthorizedTenantTx(
 	}
 	if err := fn(ctx, tx); err != nil {
 		return decision, err
+	}
+	allowed, err = checkRecovery()
+	if err != nil {
+		return AuthorizationDecision{}, err
+	}
+	if !allowed {
+		return AuthorizationDecision{ReasonCode: "step_up_required"}, nil
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return decision, err

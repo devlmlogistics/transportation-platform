@@ -64,6 +64,28 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 			return err
 		}
 		dependencies.Auth = authService
+		if cfg.AdminRecoveryEnabled {
+			recoveryPool, candidatePool, err := postgres.OpenRecoveryPools(ctx, cfg.Database)
+			if err != nil {
+				return err
+			}
+			defer recoveryPool.Close()
+			defer candidatePool.Close()
+			if err := repository.SetRecoveryPools(recoveryPool, candidatePool); err != nil {
+				return err
+			}
+			recovery, err := applicationauth.NewAdminRecoveryService(repository)
+			if err != nil {
+				return err
+			}
+			dependencies.Recovery = recovery
+			dependencies.RecoveryLimiter = authService
+			candidates, err := applicationauth.NewCompanyCandidateService(repository)
+			if err != nil {
+				return err
+			}
+			dependencies.Candidate = candidates
+		}
 		invitationService, err := applicationauth.NewDriverEnrollmentInvitationService(repository)
 		if err != nil {
 			return err

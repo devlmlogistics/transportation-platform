@@ -180,6 +180,9 @@ func (s *Service) grantDriverManagement(ctx context.Context, principal postgres.
 		return mapDatabaseError(err)
 	}
 	if !decision.Allowed {
+		if decision.ReasonCode == "step_up_required" {
+			return deny(postgres.DeniedReasonResourceDenied, "step_up_required")
+		}
 		return deny(postgres.DeniedReasonCode(decision.ReasonCode), "authorization_denied")
 	}
 	return nil

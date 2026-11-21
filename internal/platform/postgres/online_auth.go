@@ -26,6 +26,8 @@ type OnlineAuthRepository struct {
 	authPool       *pgxpool.Pool
 	driverAuthPool *pgxpool.Pool
 	bootstrapPool  *pgxpool.Pool
+	recoveryPool   *pgxpool.Pool
+	candidatePool  *pgxpool.Pool
 }
 
 func NewOnlineAuthRepository(runtimePool, authPool, driverAuthPool *pgxpool.Pool) (*OnlineAuthRepository, error) {
@@ -33,6 +35,15 @@ func NewOnlineAuthRepository(runtimePool, authPool, driverAuthPool *pgxpool.Pool
 		return nil, errors.New("runtime, authentication and driver-auth pools are required")
 	}
 	return &OnlineAuthRepository{runtimePool: runtimePool, authPool: authPool, driverAuthPool: driverAuthPool}, nil
+}
+
+// SetRecoveryPools configures dedicated, temporary identities on a private instance.
+func (r *OnlineAuthRepository) SetRecoveryPools(recovery, candidate *pgxpool.Pool) error {
+	if r == nil || recovery == nil || candidate == nil || recovery == candidate || recovery == r.authPool || recovery == r.runtimePool || candidate == r.authPool || candidate == r.runtimePool {
+		return errors.New("dedicated recovery and candidate pools are required")
+	}
+	r.recoveryPool, r.candidatePool = recovery, candidate
+	return nil
 }
 
 // NewBootstrapAuthRepository is used only by the explicit bootstrap command.
@@ -43,6 +54,50 @@ func NewBootstrapAuthRepository(bootstrapPool *pgxpool.Pool) (*OnlineAuthReposit
 		return nil, errors.New("bootstrap pool is required")
 	}
 	return &OnlineAuthRepository{bootstrapPool: bootstrapPool}, nil
+}
+
+// AdminRecoverySessionAllowed derives recovery state and step-up from the
+// server-issued token; callers cannot provide an assurance level or account.
+func (r *OnlineAuthRepository) AdminRecoverySessionAllowed(ctx context.Context, tokenHash []byte) (bool, error) {
+	if r == nil || r.authPool == nil || len(tokenHash) != 32 {
+		return false, auth.ErrInvalidInput
+	}
+	var allowed bool
+	err := r.authPool.QueryRow(ctx, `SELECT platform.admin_recovery_session_allowed($1)`, tokenHash).Scan(&allowed)
+	return allowed, err
+}
+
+func (r *OnlineAuthRepository) ConsumeAdminRecovery(ctx context.Context, tokenHash []byte, passwordHash string, parameters json.RawMessage, credentialID uuid.UUID) (uuid.UUID, uuid.UUID, error) {
+	if r == nil || r.recoveryPool == nil || len(tokenHash) != 32 || credentialID == uuid.Nil {
+		return uuid.Nil, uuid.Nil, auth.ErrInvalidInput
+	}
+	var account, person uuid.UUID
+	err := r.recoveryPool.QueryRow(ctx, `SELECT user_account_id, person_id FROM platform.consume_admin_recovery($1,$2,$3,$4)`, tokenHash, passwordHash, parameters, credentialID).Scan(&account, &person)
+	return account, person, err
+}
+
+func (r *OnlineAuthRepository) ProposeCompanyCandidate(ctx context.Context, sessionHash []byte, session auth.AuthenticatedSession, company uuid.UUID, identifier, name string, tokenHash []byte, seconds int) (uuid.UUID, error) {
+	if r == nil || r.candidatePool == nil || len(sessionHash) != 32 || len(tokenHash) != 32 {
+		return uuid.Nil, auth.ErrInvalidInput
+	}
+	var id *uuid.UUID
+	err := r.candidatePool.QueryRow(ctx, `SELECT platform.propose_company_candidate($1,$2,$3,$4,$5,$6,$7,$8,$9)`, sessionHash, session.ID, session.UserAccountID, session.PersonID, company, identifier, name, tokenHash, seconds).Scan(&id)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if id == nil {
+		return uuid.Nil, auth.ErrInvalidInput
+	}
+	return *id, nil
+}
+
+func (r *OnlineAuthRepository) ConsumeCompanyCandidate(ctx context.Context, tokenHash []byte, passwordHash string, parameters json.RawMessage, personID, accountID, credentialID uuid.UUID) (uuid.UUID, uuid.UUID, error) {
+	if r == nil || r.candidatePool == nil || len(tokenHash) != 32 {
+		return uuid.Nil, uuid.Nil, auth.ErrInvalidInput
+	}
+	var account, person uuid.UUID
+	err := r.candidatePool.QueryRow(ctx, `SELECT user_account_id,person_id FROM platform.consume_company_candidate($1,$2,$3,$4,$5,$6)`, tokenHash, passwordHash, parameters, personID, accountID, credentialID).Scan(&account, &person)
+	return account, person, err
 }
 
 func (r *OnlineAuthRepository) ResolveLoginCredential(ctx context.Context, identifier string) (auth.LoginCredential, error) {

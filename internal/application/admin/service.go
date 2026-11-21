@@ -500,7 +500,7 @@ func (s *Service) run(ctx context.Context, access tenancy.Context, principal pos
 		return errors.New("admin service requires postgres pool")
 	}
 	if requiresStepUp(request) && !hasRecentStepUp(principal, s.now()) {
-		if denied, buildErr := postgres.NewDeniedAttempt(uuid.New(), principal, request, request.PermissionCode, "admin-api", postgres.DeniedReasonCode("step_up_required"), nil, nil, []byte(`{"source":"admin-api","reason":"step_up_required"}`)); buildErr == nil {
+		if denied, buildErr := postgres.NewDeniedAttempt(uuid.New(), principal, request, request.PermissionCode, "admin-api", postgres.DeniedReasonResourceDenied, nil, nil, []byte(`{"source":"admin-api","reason":"step_up_required"}`)); buildErr == nil {
 			if auditErr := postgres.RecordDeniedAttempt(ctx, s.Pool, denied); auditErr != nil {
 				return fmt.Errorf("step-up denied and denial audit failed: %w", auditErr)
 			}
@@ -512,9 +512,13 @@ func (s *Service) run(ctx context.Context, access tenancy.Context, principal pos
 		return mapDatabaseError(err)
 	}
 	if !decision.Allowed {
+		reason := postgres.DeniedReasonCode(decision.ReasonCode)
+		if decision.ReasonCode == "step_up_required" {
+			reason = postgres.DeniedReasonResourceDenied
+		}
 		if denied, buildErr := postgres.NewDeniedAttempt(
 			uuid.New(), principal, request, request.PermissionCode, "admin_api",
-			postgres.DeniedReasonCode(decision.ReasonCode), nil, nil,
+			reason, nil, nil,
 			[]byte(`{"source":"admin-api"}`),
 		); buildErr == nil {
 			// The authorization transaction has already rolled back before this
