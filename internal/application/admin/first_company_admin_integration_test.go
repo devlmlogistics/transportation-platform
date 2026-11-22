@@ -203,12 +203,20 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 	// Start with the existing GLOBAL_ADMIN identity and no credential. The two
 	// operator logins and temporary function grants are confined to this test's
 	// verified disposable PostgreSQL instance.
+	// Exercise the complete recovery, candidate and first-admin flow with the
+	// explicitly selected DEMO ceiling rather than merely checking the guard.
+	exec(`UPDATE platform.temporary_role_lifetime_policy SET mode='DEMO' WHERE policy_key='default'`)
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), `UPDATE platform.temporary_role_lifetime_policy SET mode='PRODUCTION' WHERE policy_key='default'`); err != nil {
+			t.Error(err)
+		}
+	})
 	ownerName := "tp_recovery_owner_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	recoveryReviewerName := "tp_recovery_review_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	recoveryApp := "tp_recovery_app_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	candidateApp := "tp_candidate_app_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	for _, name := range []string{ownerName, recoveryReviewerName, recoveryApp, candidateApp} {
-		exec(fmt.Sprintf("CREATE ROLE %s LOGIN NOINHERIT VALID UNTIL '%s'", name, time.Now().UTC().Add(15*time.Minute).Format(time.RFC3339)))
+		exec(fmt.Sprintf("CREATE ROLE %s LOGIN NOINHERIT VALID UNTIL '%s'", name, time.Now().UTC().Add(3*time.Hour+59*time.Minute).Format(time.RFC3339)))
 		exec("GRANT USAGE ON SCHEMA platform TO " + name)
 	}
 	exec("GRANT EXECUTE ON FUNCTION platform.propose_admin_recovery(uuid,uuid,uuid,text,bytea,text,integer) TO " + ownerName)
@@ -353,7 +361,7 @@ func testFirstCompanyAdmin(t *testing.T, ctx context.Context, runtime *pgxpool.P
 	}
 
 	reviewerName := "tp_first_admin_review_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
-	validUntil := time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339)
+	validUntil := time.Now().UTC().Add(3*time.Hour + 59*time.Minute).Format(time.RFC3339)
 	exec(fmt.Sprintf("CREATE ROLE %s LOGIN NOINHERIT VALID UNTIL '%s'", reviewerName, validUntil))
 	exec("GRANT USAGE ON SCHEMA platform TO " + reviewerName)
 	exec("GRANT EXECUTE ON FUNCTION platform.confirm_first_company_admin(uuid,uuid,uuid) TO " + reviewerName)

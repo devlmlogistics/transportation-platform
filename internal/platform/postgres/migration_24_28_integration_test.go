@@ -101,8 +101,14 @@ func TestMigration24To28PreservesExistingData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var supervisorPerson, supervisorAccount, driverAccount uuid.UUID
 	for _, role := range []string{"SUPERVISOR", "DRIVER"} {
 		person, account := uuid.New(), uuid.New()
+		if role == "SUPERVISOR" {
+			supervisorPerson, supervisorAccount = person, account
+		} else {
+			driverAccount = account
+		}
 		exec(`INSERT INTO platform.person(id,legal_name) VALUES($1,$2)`, person, "Synthetic "+role)
 		exec(`INSERT INTO platform.user_account(id,person_id,status) VALUES($1,$2,'ACTIVE')`, account, person)
 		exec(`INSERT INTO platform.login_identifier(id,user_account_id,normalized_identifier) VALUES($1,$2,$3)`, uuid.New(), account, strings.ToLower(role)+"@upgrade.test")
@@ -134,7 +140,25 @@ func TestMigration24To28PreservesExistingData(t *testing.T) {
 		return result
 	}
 	before := snapshot()
-	if err := migrations.Up(ctx, migrator, source); err != nil {
+	// Keep this preservation test scoped to the published 24-to-28 upgrade.
+	through28 := t.TempDir()
+	entries, err = os.ReadDir(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Name() >= "000029" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(source, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(through28, entry.Name()), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrations.Up(ctx, migrator, through28); err != nil {
 		t.Fatal(err)
 	}
 	version, err = migrations.Version(ctx, migrator)
@@ -145,6 +169,36 @@ func TestMigration24To28PreservesExistingData(t *testing.T) {
 	for table, want := range before {
 		if after[table] != want {
 			t.Errorf("%s rows changed during 24 -> 28 upgrade", table)
+		}
+	}
+	// At version 28 add representative scoped sessions and live authorization
+	// artifacts, then compare complete rows, including token hashes and secrets.
+	session := uuid.New()
+	exec(`INSERT INTO platform.auth_session(id,user_account_id,token_hash,csrf_secret_hash,idle_expires_at,absolute_expires_at,session_epoch,active_company_id,active_operation_id)
+		SELECT $1,id,decode(repeat('11',32),'hex'),decode(repeat('22',32),'hex'),now()+interval '30 minutes',now()+interval '1 hour',session_epoch,$3,$4 FROM platform.user_account WHERE id=$2`, session, supervisorAccount, company, operation)
+	exec(`INSERT INTO platform.auth_challenge(id,purpose,user_account_id,challenge_hash,session_data,session_data_format,binding_hash,expires_at,session_id)
+		VALUES($1,'STEP_UP',$2,decode(repeat('33',32),'hex'),decode('abcd','hex'),'synthetic',decode(repeat('44',32),'hex'),now()+interval '5 minutes',$3)`, uuid.New(), supervisorAccount, session)
+	exec(`INSERT INTO platform.admin_credential_recovery(id,person_id,user_account_id,normalized_identifier,token_hash,authorization_reference,proposed_by,status,created_at,expires_at)
+		VALUES($1,$2,$3,'synthetic-recovery@upgrade.test',decode(repeat('55',32),'hex'),'synthetic-case','synthetic-owner','PENDING',now(),now()+interval '5 minutes')`, uuid.New(), supervisorPerson, supervisorAccount)
+	exec(`INSERT INTO platform.company_candidate_invitation(id,company_id,proposer_account_id,proposer_person_id,proposer_session_id,proposer_session_hash,identifier,legal_name,token_hash,created_at,expires_at)
+		VALUES($1,$2,$3,$4,$5,decode(repeat('11',32),'hex'),'synthetic-candidate@upgrade.test','Synthetic candidate',decode(repeat('66',32),'hex'),now(),now()+interval '5 minutes')`, uuid.New(), company, supervisorAccount, supervisorPerson, session)
+	exec(`INSERT INTO platform.first_company_admin_request(id,company_id,target_account_id,proposed_by,proposal_session_id,created_at,expires_at)
+		VALUES($1,$2,$3,$4,$5,now(),now()+interval '5 minutes')`, uuid.New(), company, driverAccount, supervisorAccount, session)
+	for _, table := range []string{"auth_session", "auth_challenge", "admin_credential_recovery", "company_candidate_invitation", "first_company_admin_request"} {
+		tables[table] = 1
+	}
+	before29 := snapshot()
+	if err := migrations.Up(ctx, migrator, source); err != nil {
+		t.Fatal(err)
+	}
+	version, err = migrations.Version(ctx, migrator)
+	if err != nil || version != 29 {
+		t.Fatalf("final Goose version=%d err=%v", version, err)
+	}
+	after29 := snapshot()
+	for table, want := range before29 {
+		if after29[table] != want {
+			t.Errorf("%s rows changed during 28 -> 29 upgrade", table)
 		}
 	}
 }

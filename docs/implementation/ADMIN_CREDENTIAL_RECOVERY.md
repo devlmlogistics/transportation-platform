@@ -5,14 +5,28 @@
 ## Required separation and deployment order
 
 - **[D]** The platform authority verifies the holder's identity through an independent channel, verifies the existing person/account identifiers and current GLOBAL_ADMIN assignment, and records the authorization reference. A different human DBA verifies that evidence and independently approves the same request. Separate PostgreSQL login names alone do **not** prove human independence: the two credentials and their delivery channels must be controlled by different people; the privileged cluster administrator remains a trusted actor.
-- **[D]** All four temporary logins must be direct authenticated connections (`session_user`), have no role memberships or inherited privileges, and expire within 30 minutes; this procedure uses 15. Require a private authenticated SCRAM connection; stop if `trust` is applicable. Treat the token digest as sensitive too: the database boundary consumes the digest. Do not put passwords, recovery tokens or digests, connection strings, or environment files in logs, shell history, tickets, or source control.
-- **[D]** Apply Goose 27 and 28 **before** starting the new binary, even with `ADMIN_RECOVERY_ENABLED=false`: the binary's authorization and session guards call functions introduced by 27. Stop the old binary during migration. Verify the backup and exact target, migrator identity, owner/memberships and current Goose version first. No DOWN, bootstrap, fixture, modification of existing drivers, or migration rewrite is permitted.
+- **[D]** All four temporary logins must be direct authenticated connections (`session_user`), have no role memberships or inherited privileges, and expire within the database policy ceiling: 30 minutes by default or in production; at most four hours only after an explicit trusted DBA change to `DEMO`. This procedure continues to use 15 minutes. Require a private authenticated SCRAM connection; stop if `trust` is applicable. Treat the token digest as sensitive too: the database boundary consumes the digest. Do not put passwords, recovery tokens or digests, connection strings, or environment files in logs, shell history, tickets, or source control.
+- **[D]** Apply Goose 29 **before** enabling the longer demo policy. The binary's authorization and session guards require at least Goose 27 even with `ADMIN_RECOVERY_ENABLED=false`. Stop the old binary during migration. Verify the backup and exact target, migrator identity, owner/memberships and current Goose version first. No DOWN, bootstrap, fixture, modification of existing drivers, or migration rewrite is permitted.
 - **[D]** The migrations deliberately grant neither recovery consumption nor candidate creation to the runtime roles. Only after deploying the guarded binary, verifying the expected migration version and completing the independent review may the DBA grant the three narrow functions exclusively to two dedicated temporary application logins. SQL checks their attributes and expiry on every call, including existing connections. Never grant these functions to ordinary runtime roles. Never expose this window on the public listener.
 - **[V]** Recovery preserves the existing account and person. The recovery request binds the authorization reference, token hash and identity; an independently authenticated temporary reviewer confirms it. Consumption is atomic and one-time. Registration alone is insufficient: the recovered account must complete a fresh WebAuthn step-up before sensitive operations.
 
 ## Deployment on the authorized demo host
 
-**[P]** The operator must independently verify the host, Compose project, database, current schema ownership, role memberships, migrator identity and Goose version. Inventory every database writer, including external jobs and connections. In the authorized maintenance window stop or isolate all writers and verify they cannot write before taking the backup. Keep them isolated through migration. The following starts at Goose 24 and applies 25 through 28 in order. If the actual version differs, stop and verify the migration plan against the actual state. Verify the backup with `pg_restore --list`; do not print `.env.demo`.
+**[P]** The operator must independently verify the host, Compose project, database, current schema ownership, role memberships, migrator identity and Goose version. Inventory every database writer, including external jobs and connections. In the authorized maintenance window stop or isolate all writers and verify they cannot write before taking the backup. Keep them isolated through migration. The following starts at Goose 28 and applies only 29. If the actual version differs, stop and verify the migration plan against the actual state. Verify the backup with `pg_restore --list`; do not print `.env.demo`.
+
+**[P]** Before the migration, use a private, independently authenticated read-only SQL session on the verified target and compare the output with the approved inventory. Stop on any mismatch. In particular, the actual connection used by the migration job must be `tp_migrator`, the schema owner must be the expected `tp_owner`, and runtime roles must not inherit owner or migrator privileges. Verify the actual migration-job connection separately; the DBA session below does not prove its effective identity.
+
+```sql
+SELECT current_database(), session_user, current_user,
+       n.nspname, pg_get_userbyid(n.nspowner) AS schema_owner
+  FROM pg_namespace n WHERE n.nspname = 'platform';
+SELECT r.rolname, r.rolsuper, r.rolbypassrls, r.rolinherit,
+       pg_has_role(r.oid, 'tp_owner', 'MEMBER') AS owner_member,
+       pg_has_role(r.oid, 'tp_migrator', 'MEMBER') AS migrator_member
+  FROM pg_roles r WHERE r.rolname IN ('tp_migrator','tp_runtime','tp_auth_runtime',
+                                      'tp_driver_auth_runtime','tp_bootstrap_runtime');
+SELECT version_id, is_applied FROM platform.goose_db_version ORDER BY id DESC LIMIT 1;
+```
 
 ```bash
 set -euo pipefail
@@ -21,22 +35,42 @@ compose=(docker compose --env-file .env.demo -p transportation-demo -f compose.d
 "${compose[@]}" config --quiet
 "${compose[@]}" build migrate platform
 before=$("${compose[@]}" run --rm --no-deps migrate version | tail -n 1 | tr -d '\r')
-test "$before" = 24
+test "$before" = 28
 "${compose[@]}" stop platform
 # Before proceeding, the operator must isolate and verify every other writer.
 # Stop here if that verification cannot be completed.
 umask 077
 mkdir -p backups
-backup="backups/pre-goose28-$(date -u +%Y%m%dT%H%M%SZ).dump"
+backup="backups/pre-goose29-$(date -u +%Y%m%dT%H%M%SZ).dump"
 "${compose[@]}" exec -T db sh -ceu 'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup"
 "${compose[@]}" exec -T db pg_restore --list < "$backup" >/dev/null
 "${compose[@]}" run --rm --no-deps migrate up
 after=$("${compose[@]}" run --rm --no-deps migrate version | tail -n 1 | tr -d '\r')
-test "$after" = 28
+test "$after" = 29
 "${compose[@]}" up -d --no-deps platform
 ```
 
 **[D]** If any precondition fails, stop; do not run the new binary against a database older than 27. Retain the prior image and verified backup under the separately approved rollback plan. Never run a destructive database rollback. Confirm that the public administrative endpoints remain closed and use the existing private-proxy, same-origin and RP-ID controls from `FIRST_COMPANY_ADMIN.md`.
+
+### Trusted lifetime policy
+
+**[P]** On the independently verified target, a trusted DBA may use a private authenticated SQL session to select `DEMO` after Goose 29 and independent review. The statement below is an explicit database change, not permission to operate any host now. Production must remain `PRODUCTION`; missing configuration also falls back to 30 minutes. Restore `PRODUCTION` at the end of the demo window. Existing unexpired connections are checked again by the SQL boundaries.
+
+```sql
+\set ON_ERROR_STOP on
+SELECT current_database(), session_user, current_user;
+SELECT policy_key, mode FROM platform.temporary_role_lifetime_policy;
+-- Only after confirming the target is the authorized demo database:
+UPDATE platform.temporary_role_lifetime_policy SET mode = 'DEMO' WHERE policy_key = 'default';
+SELECT event_type, occurred_at, details FROM platform.security_audit_event
+ WHERE event_type = 'TEMPORARY_ROLE_LIFETIME_POLICY_CHANGED' ORDER BY occurred_at DESC LIMIT 1;
+-- At closure:
+UPDATE platform.temporary_role_lifetime_policy SET mode = 'PRODUCTION' WHERE policy_key = 'default';
+```
+
+**[D]** Temporary-role operations require `READ COMMITTED`; `REPEATABLE READ` and `SERIALIZABLE` are rejected because their policy snapshot can be stale. **[D]** Policy readers hold a shared table lock until transaction end, including when the row is missing; trusted policy changes wait for those transactions to finish. Keep transactions short.
+
+**[D]** A zero-row update means the policy is missing: stop rather than assume DEMO is enabled. Policy changes require a trusted owner/migrator or DBA; temporary and runtime logins have no table privileges. Do not use runtime GUCs as the policy source. Audit and policy changes are transactional. This ceiling does not extend recovery tokens, step-up or invitation deadlines.
 
 ## Establish the temporary authorities
 
@@ -89,19 +123,21 @@ GRANT EXECUTE ON FUNCTION platform.propose_company_candidate(bytea,uuid,uuid,uui
 COMMIT;
 ```
 
-**[P]** Before starting the private instance, run the following read-only checks in the DBA session. All three ordinary-role privilege values must be false; all four temporary roles must exist, have no memberships or elevated attributes, and have a finite expiry no more than 30 minutes in the future. Stop if any result differs.
+**[P]** Before starting the private instance, run the following read-only checks in the DBA session. All three ordinary-role privilege values must be false; all four temporary roles must exist, have no memberships or elevated attributes, and have a finite expiry within the active database policy. Stop if any result differs. The example above uses 15 minutes; after verified `DEMO` activation, an authorized DBA may instead create a role for up to four hours, using the shortest practical duration.
 
 ```sql
 SELECT has_function_privilege('tp_auth_runtime','platform.consume_admin_recovery(bytea,text,jsonb,uuid)','EXECUTE') AS ordinary_recovery,
        has_function_privilege('tp_runtime','platform.propose_company_candidate(bytea,uuid,uuid,uuid,uuid,text,text,bytea,integer)','EXECUTE') AS ordinary_proposal,
        has_function_privilege('tp_auth_runtime','platform.consume_company_candidate(bytea,text,jsonb,uuid,uuid,uuid)','EXECUTE') AS ordinary_candidate;
 SELECT r.rolname, r.rolcanlogin AND NOT (r.rolinherit OR r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
-       AND r.rolvaliduntil > clock_timestamp() AND r.rolvaliduntil <= clock_timestamp() + interval '30 minutes'
+       AND r.rolvaliduntil > clock_timestamp() AND r.rolvaliduntil <= clock_timestamp() +
+           CASE WHEN (SELECT mode FROM platform.temporary_role_lifetime_policy WHERE policy_key='default') = 'DEMO'
+                THEN interval '4 hours' ELSE interval '30 minutes' END
        AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid) AS safe
 FROM pg_roles r WHERE r.rolname IN (:'owner_login', :'reviewer_login', :'recovery_app', :'candidate_app');
 ```
 
-**[P]** Place the four values `DATABASE_RECOVERY_USER`, `DATABASE_RECOVERY_PASSWORD`, `DATABASE_CANDIDATE_USER`, and `DATABASE_CANDIDATE_PASSWORD` in an operator-owned private environment file with mode `0600`, outside the repository. Supply only the application logins and their independently generated SCRAM passwords. The private instance must not share these credentials with public instances. Check the roles have no memberships, NOINHERIT and no elevated privileges, and their `rolvaliduntil` is finite and at most 30 minutes away. Never give the sensitive functions to `tp_runtime` or `tp_auth_runtime`.
+**[P]** Place the four values `DATABASE_RECOVERY_USER`, `DATABASE_RECOVERY_PASSWORD`, `DATABASE_CANDIDATE_USER`, and `DATABASE_CANDIDATE_PASSWORD` in an operator-owned private environment file with mode `0600`, outside the repository. Supply only the application logins and their independently generated SCRAM passwords. The private instance must not share these credentials with public instances. Check the roles have no memberships, NOINHERIT and no elevated privileges, and their `rolvaliduntil` is finite and within the active policy. Never give the sensitive functions to `tp_runtime` or `tp_auth_runtime`.
 
 **[P]** Start a private instance only after the grants and public-closure checks, using the previously verified private proxy and same WebAuthn origin. Keep the public instance's administrative endpoints disabled:
 

@@ -65,6 +65,8 @@ No ejecutar comandos destructivos ni operaciones sobre bases externas como parte
 
 ## PostgreSQL DEV persistente
 
+- Goose 29 incorpora `platform.temporary_role_lifetime_policy`: `PRODUCTION` o configuración ausente conserva 30 minutos; `DEMO` permite hasta 4 horas sólo mediante cambio explícito del administrador confiable de PostgreSQL. Los cambios quedan auditados; runtime y logins temporales no pueden modificar la política. No usar GUC de sesión como autoridad. Las migraciones previas siguen siendo inmutables.
+
 - La base local persistente de desarrollo es `transportation_platform_dev` en el contenedor dedicado `pgdb16.8`; no se debe conectar `lmlogistics` ni reutilizar contenedores o volúmenes ajenos.
 - `.env.local` es configuración privada ignorada por Git. No copiar sus secretos a documentación, commits, logs, historial de shell ni mensajes.
 - `tp_migrator` sólo se utiliza para Goose explícito y no puede ser el usuario de la aplicación. `tp_runtime` es el usuario del pool de aplicación y `tp_auth_runtime` es un pool separado para contratos internos de autenticación.

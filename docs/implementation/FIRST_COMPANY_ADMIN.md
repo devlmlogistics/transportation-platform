@@ -4,6 +4,10 @@
 
 [V] Goose 000026 agrega un registro con RLS/FORCE RLS y dos fronteras de aprobación. La migración no crea cuentas, credenciales, roles de inicio de sesión ni asignaciones. El runtime público conserva la configuración actual. La ruta de propuesta exige ADMIN_HTTP, WebAuthn y la activación explícita de `FIRST_COMPANY_ADMIN_ENABLED` en la instancia privada.
 
+[D] Goose 000029 aplica al login revisor la misma política confiable que a recovery: 30 minutos por defecto y en producción; hasta cuatro horas sólo cuando un DBA configura explícitamente `DEMO`. La solicitud sigue caducando como máximo en cinco minutos. La actualización 28→29 y el cambio auditado de política se describen en [recuperación administrativa](ADMIN_CREDENTIAL_RECOVERY.md); no autorizan intervención remota.
+
+[D] La revisión usa `READ COMMITTED`; `REPEATABLE READ` y `SERIALIZABLE` se rechazan para evitar una política obsoleta. [D] Un bloqueo compartido de tabla serializa los cambios confiables con las operaciones hasta el fin de la transacción, incluso si falta la fila; mantenga las transacciones breves.
+
 | Aprobación | Identidad y prueba | Resultado |
 | --- | --- | --- |
 | Propuesta | GLOBAL_ADMIN activo con step-up vigente en la sesión exacta | Solicitud vinculada a empresa y cuenta, sin autoridad empresarial |
