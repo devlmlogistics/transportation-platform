@@ -12,6 +12,7 @@ import (
 
 	"transportation-platform/internal/application/admin"
 	applicationauth "transportation-platform/internal/application/auth"
+	"transportation-platform/internal/application/drayage"
 	"transportation-platform/internal/config"
 	"transportation-platform/internal/httpapi"
 	"transportation-platform/internal/httpserver"
@@ -64,6 +65,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 			return err
 		}
 		dependencies.Auth = authService
+		dependencies.Drayage = drayage.Service{Store: postgres.DrayageStore{Pool: pools.Runtime}}
 		if cfg.AdminRecoveryEnabled {
 			recoveryPool, candidatePool, err := postgres.OpenRecoveryPools(ctx, cfg.Database)
 			if err != nil {

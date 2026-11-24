@@ -188,7 +188,24 @@ func TestMigration24To28PreservesExistingData(t *testing.T) {
 		tables[table] = 1
 	}
 	before29 := snapshot()
-	if err := migrations.Up(ctx, migrator, source); err != nil {
+	through29 := t.TempDir()
+	entries, err = os.ReadDir(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Name() >= "000030" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(source, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(through29, entry.Name()), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrations.Up(ctx, migrator, through29); err != nil {
 		t.Fatal(err)
 	}
 	version, err = migrations.Version(ctx, migrator)

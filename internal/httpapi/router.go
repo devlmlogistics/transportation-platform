@@ -18,6 +18,7 @@ type RouterDependencies struct {
 	WebAuthn          WebAuthnHTTPService
 	DriverInvitations DriverInvitationHTTPService
 	DriverManagement  DriverManagementHTTPService
+	Drayage           DrayageService
 	Recovery          adminRecoveryConsumer
 	RecoveryLimiter   adminRecoveryLimiter
 	Candidate         companyCandidateHTTPService
@@ -92,6 +93,11 @@ func NewRouterWithDependencies(cfg config.Config, logger *slog.Logger, dependenc
 		driverHandler = configured
 	}
 	mux.Handle("/api/v1/driver/auth/", driverHandler)
+	if cfg.WebAuthnEnabled && dependencies.Drayage != nil && authSecurity != nil {
+		mux.Handle("/api/v1/driver/movements", drayageHandler{service: dependencies.Drayage, security: authSecurity})
+	} else {
+		mux.Handle("/api/v1/driver/movements", ClosedAuthHandler())
+	}
 	adminHandler := ClosedAdminHandler()
 	if cfg.AdminHTTPEnabled && dependencies.Admin != nil && authSecurity != nil {
 		resolver := SessionPrincipalResolver{Service: dependencies.Auth}

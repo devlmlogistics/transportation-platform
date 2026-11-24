@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DriverManagement } from "./DriverManagement";
+import { DrayageForDriver } from "./DrayageMovements";
 import {
   driverLoginErrorMessage,
   associateDriverInstallationIdentifier,
@@ -45,7 +46,7 @@ import { demoCompanies, findDemoCompany, findDemoOperation } from "./demoCatalog
 
 type ModuleCardProps = { name: string; description: string; status: "Disponible" | "Próximamente"; accent: string };
 const modules: ModuleCardProps[] = [
-  { name: "Drayage", description: "Movimientos portuarios y coordinación de equipos en un espacio preparado para crecer.", status: "Próximamente", accent: "border-emerald-200 bg-emerald-50" },
+  { name: "Drayage", description: "Registro de movimientos portuarios para conductores autorizados.", status: "Disponible", accent: "border-emerald-200 bg-emerald-50" },
   { name: "Transportation", description: "Viajes de larga distancia y planificación operacional como siguiente contexto de negocio.", status: "Próximamente", accent: "border-sky-200 bg-sky-50" },
   { name: "Seguridad de acceso", description: "Passkeys, aprobación supervisada y revocación inmediata para proteger cada instalación.", status: "Disponible", accent: "border-violet-200 bg-violet-50" },
 ];
@@ -123,6 +124,8 @@ export default function App() {
   const [companyID, setCompanyID] = useState(demoCompanies[0]?.id ?? "");
   const [operationID, setOperationID] = useState("");
   const [installation, setInstallation] = useState<DriverInstallation>();
+  const [driverSessionRevision, setDriverSessionRevision] = useState(0);
+  const [driverViewSuppressed, setDriverViewSuppressed] = useState(false);
   const [installationState, setInstallationState] = useState<InstallationState>("checking");
   const [activationRequest, setActivationRequest] = useState<DriverActivationRequest>();
   const [registrationState, setRegistrationState] = useState<RegistrationState>("idle");
@@ -437,6 +440,7 @@ export default function App() {
   const supervisorLogin = async () => {
     try {
       await loginSupervisor(supervisorIdentifier, supervisorPassword);
+      setDriverViewSuppressed(true);
       setSupervisorPassword("");
       supervisorSnapshotReadyRef.current = false;
       knownRequestIDsRef.current.clear();
@@ -657,6 +661,8 @@ export default function App() {
         return;
       }
       await loginDriverWithPasskey(effectiveIdentifier, installation);
+      setDriverViewSuppressed(false);
+      setDriverSessionRevision((revision) => revision + 1);
       if (!installation.identifier) {
         try {
           const associated = await associateDriverInstallationIdentifier(installation.id, effectiveIdentifier);
@@ -681,7 +687,7 @@ export default function App() {
         <div className="bg-gradient-to-br from-teal-950 via-slate-900 to-violet-950 px-6 py-8 text-white sm:px-10 sm:py-12">
           <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
             <div><p className="text-xs font-black uppercase tracking-[0.24em] text-teal-300">Transportation Platform</p><h1 className="mt-3 max-w-3xl text-4xl font-black tracking-tight sm:text-6xl">Acceso seguro para cada operación</h1><p className="mt-5 max-w-2xl text-base leading-7 text-slate-200">Una experiencia sencilla para conductores y supervisores, respaldada por passkeys y aprobación controlada.</p></div>
-            <div className="rounded-2xl border border-white/15 bg-white/10 px-5 py-4 text-sm leading-6 text-slate-200 backdrop-blur"><p className="font-bold text-white">Demo controlada</p><p>No hay formularios operativos, GPS ni modo offline en esta fase.</p></div>
+          <div className="rounded-2xl border border-white/15 bg-white/10 px-5 py-4 text-sm leading-6 text-slate-200 backdrop-blur"><p className="font-bold text-white">Demo controlada</p><p>Los movimientos Drayage requieren una sesión de conductor autorizada. GPS y modo offline no están disponibles.</p></div>
           </div>
         </div>
         <div className="grid gap-px bg-slate-200 sm:grid-cols-3">
@@ -691,6 +697,7 @@ export default function App() {
         </div>
       </header>
 
+      {!driverViewSuppressed && (recognizedDriver || driverSessionRevision > 0) && <DrayageForDriver refreshKey={driverSessionRevision} />}
       {driverInviteToken && <section className="mt-6 rounded-[2rem] border-2 border-violet-200 bg-violet-50 p-5 shadow-xl sm:p-8" aria-label="Invitación de activación de conductor">
         <p className="text-xs font-black uppercase tracking-[0.18em] text-violet-700">Enrolamiento remoto</p>
         <h2 className="mt-2 text-2xl font-black text-slate-950">Invitación para activar tu dispositivo</h2>

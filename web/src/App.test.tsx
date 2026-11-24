@@ -155,7 +155,7 @@ describe("platform shell", () => {
     render(<App />);
 
     expect(screen.getByRole("heading", { name: "Activar o ingresar con passkey" })).toBeInTheDocument();
-    expect(screen.getByText(/No hay formularios operativos, GPS ni modo offline/)).toBeInTheDocument();
+    expect(screen.getByText(/GPS y modo offline no están disponibles/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Drayage" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Transportation" })).toBeInTheDocument();
   });

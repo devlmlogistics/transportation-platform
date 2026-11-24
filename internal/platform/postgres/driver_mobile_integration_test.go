@@ -506,6 +506,7 @@ func testDriverMobileAuth(t *testing.T, ctx context.Context, repository *OnlineA
 		t.Fatalf("driver session did not resolve through the online boundary: session=%+v err=%v", resolved, err)
 	}
 	assertSessionIdleWindow(t, resolved.LastSeenAt, resolved.IdleExpiresAt, time.Hour)
+	testDrayageMovements(t, ctx, runtimePool, adminPool, result.Token, activation.Token, fixture)
 	if contexts, err := repository.ListDriverAuthorizedContexts(ctx, applicationauth.HashSessionToken(result.Token)); err != nil || len(contexts) != 1 || contexts[0].CompanyID != fixture.CompanyA {
 		t.Fatalf("company A context was not isolated: contexts=%+v err=%v", contexts, err)
 	}
@@ -617,6 +618,13 @@ func testDriverMobileAuth(t *testing.T, ctx context.Context, repository *OnlineA
 	}
 	if deviceStatus != "REVOKED" || sessionStatus != "REVOKED" {
 		t.Fatalf("concurrent revocation state: device=%s session=%s", deviceStatus, sessionStatus)
+	}
+	var afterRevocation []byte
+	if err := runtimePool.QueryRow(ctx, `SELECT platform.drayage_movements($1,'list',NULL,'','','')`, applicationauth.HashSessionToken(result.Token)).Scan(&afterRevocation); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(afterRevocation, []byte(`"FORBIDDEN"`)) {
+		t.Fatalf("revoked session movement response: %s", afterRevocation)
 	}
 	if _, err := driverService.FinishLogin(ctx, challengeID, httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(credentialPayload)), proof, "test-driver", "192.0.2.55:443"); err == nil {
 		t.Fatal("driver login challenge replay was accepted")
